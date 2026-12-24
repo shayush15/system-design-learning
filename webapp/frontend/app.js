@@ -4,6 +4,43 @@ import htm from "https://esm.sh/htm@3.1.1";
 
 const html = htm.bind(React.createElement);
 
+const IS_STATIC = Boolean(window.__STATIC_MODE__);
+const LOCAL_STATE_KEY = "sd-hub-user-state-v1";
+
+function loadLocalUserState() {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL_STATE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalTopicState(slug, patch) {
+  const all = loadLocalUserState();
+  all[slug] = { ...(all[slug] || {}), ...patch, updated_at: new Date().toISOString() };
+  localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(all));
+  return all[slug];
+}
+
+function applyLocalStateToCurriculum(data) {
+  const local = loadLocalUserState();
+  let totalDone = 0;
+  const sections = data.sections.map((sec) => {
+    let secDone = 0;
+    const topics = sec.topics.map((t) => {
+      const st = local[t.slug];
+      const completed = st?.completed !== undefined ? Boolean(st.completed) : t.completed;
+      const confidence = st?.confidence || t.confidence;
+      const has_notes = st?.notes !== undefined ? Boolean(st.notes.trim()) : t.has_notes;
+      if (completed) secDone += 1;
+      return { ...t, completed, confidence, has_notes };
+    });
+    totalDone += secDone;
+    return { ...sec, completed: secDone, topics };
+  });
+  return { ...data, completed: totalDone, sections };
+}
+
 function escapeHtml(str = "") {
   return str
     .replace(/&/g, "&amp;")
@@ -224,6 +261,12 @@ function NotesEditor({ initialNotes, slug, theme, onSaved }) {
   const save = useCallback(async () => {
     setStatus("saving");
     try {
+      if (IS_STATIC) {
+        saveLocalTopicState(slug, { notes: text });
+        setStatus("saved");
+        onSaved(text);
+        return;
+      }
       const res = await fetch(`/api/topics/${slug}/notes`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -248,7 +291,7 @@ function NotesEditor({ initialNotes, slug, theme, onSaved }) {
     <div className="notes-editor-shell">
       <div className="notes-toolbar">
         <span>
-          Personal Markdown notes (persisted in SQLite) · Press <code>Ctrl+S</code> to save
+          Personal Markdown notes (${IS_STATIC ? "saved in browser localStorage" : "persisted in SQLite"}) · Press <code>Ctrl+S</code> to save
         </span>
         <div style=${{ display: "flex", alignItems: "center", gap: "10px" }}>
           <span className=${status === "saved" ? "save-status-saved" : "save-status-dirty"}>
@@ -564,10 +607,11 @@ function App() {
   }, []);
 
   const loadCurriculum = useCallback(async () => {
-    const res = await fetch("/api/curriculum");
+    const url = IS_STATIC ? "./api/curriculum.json" : "/api/curriculum";
+    const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
-      setCurriculum(data);
+      setCurriculum(IS_STATIC ? applyLocalStateToCurriculum(data) : data);
     }
   }, []);
 
@@ -598,10 +642,22 @@ function App() {
     setLoadingTopic(true);
     window.location.hash = `#/${selectedSlug}`;
 
-    fetch(`/api/topics/${selectedSlug}`)
+    const topicUrl = IS_STATIC ? `./api/topics/${selectedSlug}.json` : `/api/topics/${selectedSlug}`;
+    fetch(topicUrl)
       .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
       .then((data) => {
         if (cancelled) return;
+        if (IS_STATIC) {
+          const st = loadLocalUserState()[selectedSlug];
+          if (st) {
+            data = {
+              ...data,
+              completed: st.completed !== undefined ? Boolean(st.completed) : data.completed,
+              confidence: st.confidence || data.confidence,
+              notes: st.notes !== undefined ? st.notes : data.notes,
+            };
+          }
+        }
         setTopic(data);
         setActiveTab((prev) => {
           const pending = pendingTabRef.current;
@@ -629,6 +685,8 @@ function App() {
     return () => { cancelled = true; };
   }, [selectedSlug]);
 
+  const searchIndexRef = useRef(null);
+
   // Debounced search
   useEffect(() => {
     const q = searchQuery.trim();
@@ -637,6 +695,29 @@ function App() {
       return;
     }
     const timer = setTimeout(async () => {
+      if (IS_STATIC) {
+        if (!searchIndexRef.current) {
+          const res = await fetch("./api/search-index.json");
+          if (res.ok) searchIndexRef.current = await res.json();
+        }
+        const index = searchIndexRef.current || [];
+        const ql = q.toLowerCase();
+        const local = loadLocalUserState();
+        const matches = index
+          .map((item) => {
+            const notes = (local[item.slug]?.notes || "").toLowerCase();
+            let score = 0;
+            if (item.title.toLowerCase().includes(ql)) score = 3;
+            else if ((item.tags_text || "").includes(ql) || (item.subgroup || "").toLowerCase().includes(ql)) score = 2;
+            else if ((item.body_text || "").includes(ql) || notes.includes(ql)) score = 1;
+            return score > 0 ? { ...item, completed: Boolean(local[item.slug]?.completed), _score: score } : null;
+          })
+          .filter(Boolean)
+          .sort((a, b) => b._score - a._score || a.title.localeCompare(b.title))
+          .slice(0, 30);
+        setSearchResults(matches);
+        return;
+      }
       const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
       if (res.ok) {
         const data = await res.json();
@@ -736,6 +817,12 @@ function App() {
 
   const updateProgress = async (completed, confidence) => {
     if (!topic) return;
+    if (IS_STATIC) {
+      saveLocalTopicState(topic.slug, { completed, confidence });
+      setTopic((prev) => ({ ...prev, completed, confidence }));
+      loadCurriculum();
+      return;
+    }
     const res = await fetch(`/api/topics/${topic.slug}/progress`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
