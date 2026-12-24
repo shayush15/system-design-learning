@@ -1,333 +1,193 @@
-# Parking Lot - Low-Level Design (LLD)
+# Parking Lot System — Low-Level Design (LLD)
 
-## 1. Interview Candidate Flow
-When answering an LLD interview question, present your design in this structured order:
-1. **Clarify Requirements & Constraints** (Functional & Non-Functional).
-2. **Identify Core Entities & Enums**.
-3. **Define Class Relationships & UML Class Diagram**.
-4. **Apply Design Patterns** (Strategy, Factory, Singleton).
-5. **Address Concurrency, Edge Cases, and Extensions**.
-
----
-
-## 2. Requirements & Scope
-
-### Functional Requirements
-- Multiple floors, each containing various spot types (`COMPACT`, `LARGE`, `ELECTRIC`, `MOTORCYCLE`).
-- Support different vehicle types (`CAR`, `TRUCK`, `VAN`, `MOTORCYCLE`).
-- Entry gate issues a `ParkingTicket` upon finding an available matching spot.
-- Exit gate calculates fee using the **Strategy Pattern**, processes payment via a **Payment** class, and frees the spot.
-- Real-time display board updates per floor.
-
-### Non-Functional Requirements
-- **Thread Safety:** Prevent double allocation of the same parking spot during simultaneous requests using fine-grained locks.
-- **Extensibility:** Easily add new vehicle types, spot types, or pricing rules without modifying core classes (Open/Closed Principle).
+## 1. 45-Minute LLD Interview Flow
+1. **Clarify Requirements & Constraints** (spot fallback rules, concurrency, payment failure handling, lost tickets).
+2. **Core Entities, Enums & Invariants** (`ParkingSpot`, `ParkingFloor`, `ParkingLot`, `ParkingTicket`, `Payment`, `Vehicle`).
+3. **Class Diagram & Relationships** (composition vs aggregation vs dependency).
+4. **Design Patterns** (Strategy, Decorator, Factory, Observer, Ports/Adapters).
+5. **Concurrency, Edge Cases & Unit Tests** (atomic assign/release, checkout guard, lock ordering, rollback).
 
 ---
 
-## 3. Core Entities & Enums
+## 2. Core Entities & Compatibility Matrix
 
-- **Enums:**
-  - `VehicleType`: `MOTORCYCLE`, `CAR`, `VAN`, `TRUCK`
-  - `SpotType`: `MOTORCYCLE`, `COMPACT`, `LARGE`, `ELECTRIC`
-  - `TicketStatus`: `ACTIVE`, `PAID`, `LOST`
-  - `PaymentStatus`: `PENDING`, `SUCCESS`, `FAILED`
-- **Classes:**
-  - `Vehicle` (Base class for `Car`, `Truck`, etc.)
-  - `ParkingSpot` (Spot ID, type, availability status, thread lock)
-  - `ParkingFloor` (Floor number, list of spots, display board)
-  - `ParkingTicket` (Ticket ID, entry time, vehicle, spot)
-  - `PricingStrategy` (Interface for hourly / flat rate calculations)
-  - `Payment` (Payment ID, amount, status, timestamp)
-  - `ParkingLot` (Singleton coordinator managing floors and checkout)
+- **Enums:** `VehicleType` (`MOTORCYCLE`, `CAR`, `ELECTRIC_CAR`, `VAN`, `TRUCK`), `SpotType` (`MOTORCYCLE`, `COMPACT`, `LARGE`, `ELECTRIC`), `TicketStatus` (`ACTIVE`, `PAYING`, `PAID`, `LOST`), `PaymentType`, `PaymentStatus`.
+- **Compatibility Fallback (`VEHICLE_SPOT_COMPATIBILITY`):**
+  - `MOTORCYCLE` → `MOTORCYCLE` → `COMPACT` → `LARGE`
+  - `CAR` → `COMPACT` → `LARGE`
+  - `ELECTRIC_CAR` → `ELECTRIC` → `COMPACT` → `LARGE`
+  - `VAN` / `TRUCK` → `LARGE`
 
 ---
 
-## 4. UML Class Diagram
+## 3. UML Class Diagram
 
 ```mermaid
 classDiagram
     direction LR
 
     class ParkingLot {
-        -List<ParkingFloor> floors
-        -Map<String, ParkingTicket> activeTickets
-        +getInstance() ParkingLot
-        +assignSpot(Vehicle vehicle, SpotType type) ParkingTicket
-        +checkout(String ticketId, PricingStrategy strategy) float
+        -dict~int, ParkingFloor~ _floors
+        -dict~str, ParkingTicket~ _active_tickets
+        -dict~str, str~ _active_plate_index
+        +AvailabilityPublisher publisher
+        +add_floor(ParkingFloor floor)
+        +assign_spot(Vehicle vehicle) ParkingTicket
+        +find_active_ticket_by_plate(str plate) ParkingTicket
+        +checkout(str ticket_id, PaymentType, PricingStrategy) Decimal
+    }
+
+    class SpotAllocationStrategy {
+        <<interface>>
+        +allocate(list~ParkingFloor~, Vehicle) ParkingSpot
+    }
+
+    class NearestCompatibleSpotStrategy {
+        +allocate(list~ParkingFloor~, Vehicle) ParkingSpot
     }
 
     class ParkingFloor {
-        -int floorNumber
-        -List<ParkingSpot> spots
-        +findAndLockSpot(SpotType type) ParkingSpot
+        +int floor_number
+        -dict~SpotType, list~ParkingSpot~~ _spots_by_type
+        +add_spot(ParkingSpot spot)
+        +find_and_assign_spot(Vehicle, SpotType) ParkingSpot
+        +release_spot(ParkingSpot spot) bool
     }
 
     class ParkingSpot {
-        -int spotId
-        -SpotType type
-        -bool isFree
-        -Vehicle vehicle
-        +assignVehicle(Vehicle v) bool
-        +removeVehicle()
+        +str spot_id
+        +int floor_number
+        +SpotType spot_type
+        +int distance_from_entry
+        +try_assign_vehicle(Vehicle) bool
+        +release_vehicle() bool
+    }
+
+    class AvailabilityPublisher {
+        +add_observer(SpotObserver)
+        +register_spot(int, SpotType, bool)
+        +update_availability(int, SpotType, int) int
+    }
+
+    class SpotObserver {
+        <<interface>>
+        +update(int floor, SpotType, int free_count)
+    }
+
+    class DisplayBoard {
+        +str board_id
+        +update(int floor, SpotType, int free_count)
     }
 
     class Vehicle {
         <<abstract>>
-        +String licensePlate
-        +VehicleType type
+        +str license_plate
+        +VehicleType vehicle_type
     }
 
-    class Car {
-    }
-
-    class Truck {
-    }
-
-    class ParkingTicket {
-        -String ticketId
-        -DateTime entryTime
-        -DateTime exitTime
-        -ParkingSpot spot
-        -Vehicle vehicle
-        -TicketStatus status
-    }
-
-    class Payment {
-        -String paymentId
-        -float amount
-        -PaymentStatus status
-        -DateTime timestamp
-        +processPayment() bool
+    class VehicleFactory {
+        +create(VehicleType, str plate) Vehicle
     }
 
     class PricingStrategy {
         <<interface>>
-        +calculateFee(ParkingTicket ticket) float
+        +calculate_fee(ParkingTicket) Decimal
     }
 
-    class HourlyPricingStrategy {
-        +calculateFee(ParkingTicket ticket) float
+    class HourlyPricingStrategy
+    class DailyPricingStrategy
+    class PeakHourPricingDecorator
+    class LostTicketPricingStrategy
+
+    class PaymentProcessor {
+        <<interface>>
+        +charge(Decimal, PaymentType, str idempotency_key) bool
     }
 
-    ParkingLot --> ParkingFloor : contains
-    ParkingFloor --> ParkingSpot : contains
-    Vehicle <|-- Car : inherits
-    Vehicle <|-- Truck : inherits
-    ParkingTicket --> ParkingSpot : references
-    ParkingTicket --> Vehicle : references
-    ParkingTicket --> Payment : generates
-    HourlyPricingStrategy ..|> PricingStrategy : implements
-    ParkingLot --> PricingStrategy : uses
+    class ParkingTicket {
+        +str ticket_id
+        +datetime entry_time
+        +datetime exit_time
+        +TicketStatus status
+    }
+
+    class Payment {
+        +str payment_id
+        +Decimal amount
+        +str idempotency_key
+        +PaymentStatus status
+        +process(PaymentProcessor) bool
+    }
+
+    ParkingLot *-- ParkingFloor : owns
+    ParkingFloor *-- ParkingSpot : owns
+    ParkingLot o-- ParkingTicket : tracks active
+    ParkingLot --> AvailabilityPublisher : publishes
+    ParkingLot --> SpotAllocationStrategy : delegates
+    ParkingLot --> PaymentProcessor : charges via
+    AvailabilityPublisher o-- SpotObserver : notifies
+    SpotObserver <|.. DisplayBoard
+    SpotAllocationStrategy <|.. NearestCompatibleSpotStrategy
+    PricingStrategy <|.. HourlyPricingStrategy
+    PricingStrategy <|.. DailyPricingStrategy
+    PricingStrategy <|.. LostTicketPricingStrategy
+    PricingStrategy <|.. PeakHourPricingDecorator : wraps
+    VehicleFactory ..> Vehicle : creates
+    ParkingTicket --> ParkingSpot : assigned
+    ParkingTicket --> Vehicle : belongs to
+    ParkingTicket o-- Payment : settled by
 ```
 
 ---
 
-## 5. Design Patterns Used
-1. **Singleton Pattern:** Used for `ParkingLot` to coordinate global floor access.
-2. **Strategy Pattern:** Used for pricing calculations (`HourlyPricingStrategy`, `FlatRatePricingStrategy`) to keep fee logic pluggable.
-3. **Factory Pattern:** Used to instantiate vehicle objects based on input types.
+## 4. Design Patterns & Why (Not Just Names!)
+
+1. **Strategy Pattern** (`PricingStrategy`, `SpotAllocationStrategy`): Swap fee rules (hourly/daily/lost) or allocation policy (nearest-to-entry vs floor-balanced) without modifying `ParkingLot`.
+2. **Decorator Pattern** (`PeakHourPricingDecorator`): Stack surge multipliers on top of *any* base pricing strategy without subclass explosion (`PeakHourly`, `PeakDaily`, etc.).
+3. **Observer Pattern** (`AvailabilityPublisher` → `DisplayBoard`): Decouples gate transactions from live LED boards, dashboards, and mobile pushes.
+4. **Factory Pattern** (`VehicleFactory`): Centralizes input-to-class mapping for vehicle instantiation.
+5. **Ports & Adapters / DIP** (`PaymentProcessor`): Keeps Stripe/Razorpay SDKs out of domain logic and enables testing failure/idempotency cleanly.
+6. **Why Dependency Injection over Mutable Singleton?**
+   - Classic tutorials make `ParkingLot` a global Singleton, which breaks isolated unit tests and fails when modeling multiple garages.
+   - Our `ParkingLot` is instantiated normally and wired via constructor injection — instantiate one per lot in production, fresh instances per unit test.
 
 ---
 
-## 6. Complete Python Code Skeleton
+## 5. Runnable Code Layout (`01.parking-lot/src/`)
 
-```python
-from abc import ABC, abstractmethod
-from enum import Enum
-from datetime import datetime
-import threading
-import uuid
-
-class VehicleType(Enum):
-    MOTORCYCLE = 1
-    CAR = 2
-    TRUCK = 3
-
-class SpotType(Enum):
-    MOTORCYCLE = 1
-    COMPACT = 2
-    LARGE = 3
-
-class TicketStatus(Enum):
-    ACTIVE = 1
-    PAID = 2
-
-class PaymentType(Enum):
-    CASH = 1
-    CREDIT_CARD = 2
-    UPI = 3
-    WALLET = 4
-
-class PaymentStatus(Enum):
-    PENDING = 1
-    SUCCESS = 2
-    FAILED = 3
-
-class Vehicle(ABC):
-    def __init__(self, license_plate: str, v_type: VehicleType):
-        self.license_plate = license_plate
-        self.v_type = v_type
-
-class Car(Vehicle):
-    def __init__(self, license_plate: str):
-        super().__init__(license_plate, VehicleType.CAR)
-
-class Truck(Vehicle):
-    def __init__(self, license_plate: str):
-        super().__init__(license_plate, VehicleType.TRUCK)
-
-class ParkingSpot:
-    def __init__(self, spot_id: int, spot_type: SpotType):
-        self.spot_id = spot_id
-        self.spot_type = spot_type
-        self.is_free = True
-        self.vehicle = None
-        self.lock = threading.Lock()
-
-    def assign_vehicle(self, vehicle: Vehicle) -> bool:
-        with self.lock:
-            if self.is_free:
-                self.vehicle = vehicle
-                self.is_free = False
-                return True
-            return False
-
-    def remove_vehicle(self):
-        with self.lock:
-            self.vehicle = None
-            self.is_free = True
-
-class ParkingFloor:
-    def __init__(self, floor_number: int):
-        self.floor_number = floor_number
-        self.spots = []
-
-    def add_spot(self, spot: ParkingSpot):
-        self.spots.append(spot)
-
-    def find_and_lock_spot(self, vehicle: Vehicle, spot_type: SpotType) -> ParkingSpot:
-        for spot in self.spots:
-            if spot.spot_type == spot_type and spot.is_free:
-                if spot.assign_vehicle(vehicle):  # Thread-safe check & assign
-                    return spot
-        return None
-
-class Payment:
-    def __init__(self, amount: float, payment_type: PaymentType):
-        self.payment_id = str(uuid.uuid4())
-        self.amount = amount
-        self.payment_type = payment_type
-        self.status = PaymentStatus.PENDING
-        self.timestamp = datetime.now()
-
-    def process_payment(self) -> bool:
-        # Simulate payment gateway interaction based on payment_type
-        self.status = PaymentStatus.SUCCESS
-        return True
-
-class PricingStrategy(ABC):
-    @abstractmethod
-    def calculate_fee(self, ticket: 'ParkingTicket') -> float:
-        pass
-
-class HourlyPricingStrategy(PricingStrategy):
-    def calculate_fee(self, ticket: 'ParkingTicket') -> float:
-        duration_hours = (datetime.now() - ticket.entry_time).total_seconds() / 3600
-        rate_per_hour = 10.0
-        return max(1.0, duration_hours * rate_per_hour)
-
-class ParkingTicket:
-    def __init__(self, vehicle: Vehicle, spot: ParkingSpot):
-        self.ticket_id = str(uuid.uuid4())
-        self.entry_time = datetime.now()
-        self.exit_time = None
-        self.vehicle = vehicle
-        self.spot = spot
-        self.status = TicketStatus.ACTIVE
-        self.payment = None
-
-class ParkingLot:
-    _instance = None
-    _lock = threading.Lock()
-
-    def __new__(cls, *args, **kwargs):
-        if not cls._instance:
-            with cls._lock:
-                if not cls._instance:
-                    cls._instance = super().__new__(cls)
-                    cls._instance._initialized = False
-        return cls._instance
-
-    def __init__(self):
-        if not self._initialized:
-            self.floors = []
-            self.active_tickets = {}
-            self._initialized = True
-
-    def add_floor(self, floor: ParkingFloor):
-        self.floors.append(floor)
-
-    def assign_spot(self, vehicle: Vehicle, spot_type: SpotType) -> ParkingTicket:
-        for floor in self.floors:
-            spot = floor.find_and_lock_spot(vehicle, spot_type)
-            if spot:
-                ticket = ParkingTicket(vehicle, spot)
-                self.active_tickets[ticket.ticket_id] = ticket
-                return ticket
-        return None
-
-    def checkout(self, ticket_id: str, pricing_strategy: PricingStrategy, payment_type: PaymentType = PaymentType.CREDIT_CARD) -> float:
-        ticket = self.active_tickets.get(ticket_id)
-        if not ticket or ticket.status == TicketStatus.PAID:
-            raise ValueError("Invalid or already paid ticket")
-
-        ticket.exit_time = datetime.now()
-        fee = pricing_strategy.calculate_fee(ticket)
-        
-        payment = Payment(fee, payment_type)
-        if payment.process_payment():
-            ticket.payment = payment
-            ticket.status = TicketStatus.PAID
-            ticket.spot.remove_vehicle()
-            del self.active_tickets[ticket_id]
-            return fee
-        else:
-            raise RuntimeError("Payment failed")
-```
+| File | Responsibility |
+| :--- | :--- |
+| [`src/enums.py`](src/enums.py) | Enums + `VEHICLE_SPOT_COMPATIBILITY` fallback matrix |
+| [`src/models_vehicle.py`](src/models_vehicle.py) | `Vehicle` hierarchy + `VehicleFactory` |
+| [`src/models_spot.py`](src/models_spot.py) | Atomic thread-safe `ParkingSpot` |
+| [`src/models_ticket_payment.py`](src/models_ticket_payment.py) | `ParkingTicket`, `Payment`, `PaymentProcessor`, `MockPaymentProcessor` |
+| [`src/pricing.py`](src/pricing.py) | `Decimal` pricing strategies + `PeakHourPricingDecorator` |
+| [`src/observers.py`](src/observers.py) | `AvailabilityPublisher`, `DisplayBoard`, `ParkingFloor` |
+| [`src/parking_lot_service.py`](src/parking_lot_service.py) | `ParkingLot` service + `NearestCompatibleSpotStrategy` |
+| [`src/main.py`](src/main.py) | Full demo + concurrency race test + payment rollback check |
+| [`src/test_parking_lot.py`](src/test_parking_lot.py) | `unittest` suite (fallback, duplicate plate, pricing, rollback, concurrency) |
 
 ---
 
-## 7. How Requirements (FR & NFR) are Satisfied
+## 6. Concurrency Invariants & Edge Cases
 
-### Satisfying Functional Requirements
-- **Spot Allocation & Tickets:** Managed by `ParkingLot` and `ParkingFloor` inspecting available slots and issuing a `ParkingTicket` upon vehicle entry.
-- **Flexible Fee Calculation:** Achieved via the **Strategy Pattern** (`PricingStrategy`), allowing dynamic calculation of parking fees based on vehicle type and duration without modifying checkout code.
-- **Payment Processing:** Integrated cleanly via the `Payment` class handling transaction status and fee settlement during exit checkout.
-- **Vehicle Exit & Release:** Releasing the spot (`remove_vehicle()`) and processing payment updates slot occupancy instantly.
+### Concurrency Bugs We Explicitly Prevented
+1. **No check-then-act double booking:** `ParkingSpot.try_assign_vehicle()` checks compatibility and `_is_free` *inside* `self._lock` and returns `bool`.
+2. **No double-release counter drift:** `ParkingSpot.release_vehicle()` returns `False` if already free, so availability counts are never double-incremented.
+3. **No deadlock during observer broadcast:** `AvailabilityPublisher.update_availability()` snapshots `_observers` under lock and invokes `obs.update()` *outside* the lock.
+4. **No concurrent double-charging:** `checkout()` locks `ticket.lock` and atomically transitions `ACTIVE → PAYING` before invoking `PaymentProcessor.charge()` *outside* `ParkingLot._lock`.
+5. **No duplicate active plates:** `assign_spot()` checks and inserts into `_active_plate_index` under `ParkingLot._lock` (rolling back the spot if two gates raced the exact same plate!).
+6. **Lock ordering:** Never acquire `ParkingLot._lock` while holding `ticket.lock` or `ParkingSpot._lock` → guarantees freedom from lock-inversion deadlocks.
 
-### Satisfying Non-Functional Requirements
-- **Thread Safety:** Implemented via fine-grained thread locks (`threading.Lock`) on individual `ParkingSpot` instances and thread-safe Singleton instantiation on `ParkingLot`, preventing race conditions during concurrent vehicle check-ins.
-- **Extensibility:** Adheres to the Open/Closed Principle through abstract base classes (`Vehicle`, `PricingStrategy`), making it effortless to introduce new vehicle classes or pricing rules.
+### Edge Cases Handled
+| Scenario | Behavior |
+| :--- | :--- |
+| Lot full for vehicle type | Returns `None` cleanly (API returns `409 Conflict`) |
+| Same license plate enters twice | Raises `ValueError` and releases raced spot |
+| Payment gateway failure | Ticket rolls back `PAYING → ACTIVE`, `exit_time` reset, spot stays occupied |
+| Lost ticket | `find_active_ticket_by_plate()` + `LostTicketPricingStrategy` + `mark_lost=True` |
+| Micro-stay (e.g. 5 min) | `math.ceil` bills minimum 1 hour / 1 day in exact `Decimal` |
 
----
-
-## 8. Concurrency, Edge Cases & Extensions
-
-### 1. Concurrency & Race Conditions
-- **Double Booking Prevention:** When two vehicles arrive simultaneously at different entry gates requesting the same spot type, multiple threads might attempt to claim a free spot.
-- **Solution:** 
-  - **Single Machine (In-Memory):** We use fine-grained reentrant locks (`threading.Lock`) inside `ParkingSpot.assign_vehicle()` combined with atomic compare-and-swap checks (`if self.is_free: ...`).
-  - **Distributed Microservices:** In a distributed multi-instance deployment behind a load balancer, in-memory Python locks are insufficient. To guarantee data integrity across pods, we transition to data-tier locking:
-    1. **Relational Database (ACID):** Use row-level locking via transactions (`SELECT * FROM parking_spots WHERE id = ? AND is_free = true FOR UPDATE`) so that concurrent checkout or entry threads queue up sequentially on the same row.
-    2. **Redis Distributed Locks:** For ultra-low latency lookups, use Redis distributed locks (Redlock) or atomic Lua scripts to acquire exclusive lease on a spot key before committing state changes.
-
-### 2. Edge Cases Handled
-- **Parking Lot Full:** If `assign_spot()` iterates through all floors and finds zero matching available spots, it returns `None`, allowing the entry gate terminal to notify the driver and deny ticket generation.
-- **Lost Tickets:** If a driver loses their ticket, a separate lookup flow identifies the entry timestamp via the vehicle's license plate (using ANPR logs) and calculates a flat penalty or duration-based fee.
-- **Payment Gateway Failures:** If external payment processing fails (`PaymentStatus.FAILED`), the checkout transaction is rolled back, the ticket remains active, and the spot is not released until settlement succeeds.
-
-### 3. Future Extensions
-- **Electric Vehicle Charging:** Add a `ChargingParkingSpot` subclass containing power output metrics and energy metering.
-- **Dynamic / Peak Pricing:** Introduce a `PeakHourPricingStrategy` implementing `PricingStrategy` that multiplies standard rates during high-demand hours.
-
+### Follow-Up Extensions to Mention
+- **Min-Heap per `(floor, spot_type)`:** Reduces nearest-spot lookup from `O(S)` scan to `O(log S)` push/pop.
+- **Distributed scale:** Move spot locking to Postgres `FOR UPDATE SKIP LOCKED` and availability broadcasts to Transactional Outbox + Redis Pub/Sub (see [`hld.md`](hld.md)).

@@ -2,87 +2,156 @@
 
 ## 1. SOLID Principles
 
-### S - Single Responsibility Principle (SRP)
-- **Explanation:** A class should have only one reason to change, meaning it should encapsulate only one specific responsibility or business function. Mixing multiple concerns (e.g., database logic inside a domain model) leads to fragile code.
-- **Senior Interview Focus:** Explain how violating SRP causes high coupling and fragile unit tests. Emphasize domain-driven design separation.
-- **Python Example:**
-  ```python
-  # Bad: Handles both user validation and persistence
-  class User:
-      def __init__(self, name: str): self.name = name
-      def save_to_database(self): pass
+### S — Single Responsibility Principle (SRP)
+- **Rule:** A class or module should have **one reason to change** (one cohesive actor/stakeholder).
+- **Senior Focus:** Mixing domain rules with SQL, HTTP, or email formatting makes unit tests slow and changes risky. Separate **domain models**, **application services**, and **repositories/adapters**.
+- **React equivalent:** Keep data fetching/state logic in custom hooks (`useTasks`), rendering in presentational components (`TaskCard`).
 
-  # Good: Separated into distinct classes
-  class User:
-      def __init__(self, name: str): self.name = name
+```python
+# Bad: domain object knows how to persist itself
+class UserBad:
+    def __init__(self, name: str):
+        self.name = name
+    def save_to_db(self):
+        pass
 
-  class UserRepository:
-      def save(self, user: User): pass
-  ```
+# Good: clear separation of concerns
+class User:
+    def __init__(self, name: str):
+        self.name = name
 
-### O - Open/Closed Principle (OCP)
-- **Explanation:** Software entities (classes, modules, functions) should be open for extension, but closed for modification. You should be able to add new functionality without altering existing, tested code.
-- **Senior Interview Focus:** Use the Strategy or Factory pattern to demonstrate how adding a new algorithm or payment method requires zero changes to core execution services.
-- **Python Example:**
-  ```python
-  from abc import ABC, abstractmethod
+class UserRepository:
+    def save(self, user: User) -> None:
+        pass
+```
 
-  class DiscountStrategy(ABC):
-      @abstractmethod
-      def apply_discount(self, amount: float) -> float: pass
+### O — Open/Closed Principle (OCP)
+- **Rule:** Open for extension, closed for modification. Adding a new behavior should not require editing tested core logic.
+- **Senior Focus:** Use **Strategy**, **Decorator**, or a **Registry Factory** so adding `PeakHourPricingStrategy` or `LeakyBucketRateLimiter` touches zero existing service code.
 
-  class VIPDiscount(DiscountStrategy):
-      def apply_discount(self, amount: float) -> float: return amount * 0.8
-  ```
+```python
+from abc import ABC, abstractmethod
 
-### L - Liskov Substitution Principle (LSP)
-- **Explanation:** Objects of a superclass should be replaceable with objects of its subclasses without breaking application correctness. Subclasses must honor the contract of the base class.
-- **Senior Interview Focus:** Highlight classic pitfalls like the Circle-Ellipse problem or throwing `NotImplementedError` unexpectedly in subclasses.
+class DiscountStrategy(ABC):
+    @abstractmethod
+    def apply(self, amount: float) -> float:
+        pass
 
-### I - Interface Segregation Principle (ISP)
-- **Explanation:** A client should never be forced to implement an interface that it doesn't use. Instead of one fat interface, prefer many small, client-specific interfaces.
-- **Senior Interview Focus:** Discuss how fat interfaces pollute client code with unused stub methods.
+class VIPDiscount(DiscountStrategy):
+    def apply(self, amount: float) -> float:
+        return amount * 0.8
 
-### D - Dependency Inversion Principle (DIP)
-- **Explanation:** High-level modules should not depend on low-level modules; both should depend on abstractions (interfaces). Furthermore, abstractions should not depend on details.
-- **Senior Interview Focus:** Essential for testability. Discuss dependency injection containers and mocking persistence layers.
-- **Python Example:**
-  ```python
-  class MessageSender(ABC):
-      @abstractmethod
-      def send(self, msg: str): pass
+class SeasonalDiscount(DiscountStrategy):
+    def apply(self, amount: float) -> float:
+        return amount * 0.9
+```
 
-  class EmailSender(MessageSender):
-      def send(self, msg: str): print(f"Sending Email: {msg}")
+### L — Liskov Substitution Principle (LSP)
+- **Rule:** Any subclass must be safely substitutable for its base class without violating caller expectations (preconditions cannot be strengthened; postconditions cannot be weakened).
+- **Classic Violations:** Square inheriting from Rectangle (mutating `width` unexpectedly changes `height`), or a subclass throwing `NotImplementedError` for a base method.
 
-  class NotificationService:
-      def __init__(self, sender: MessageSender):
-          self.sender = sender # Depends on abstraction
-  ```
+```python
+# Bad: ReadOnlyStorage violates Storage's contract by blowing up on write()
+class StorageBad:
+    def write(self, key: str, value: str) -> None: ...
+
+class ReadOnlyStorageBad(StorageBad):
+    def write(self, key: str, value: str) -> None:
+        raise NotImplementedError("Cannot write!")  # Breaks callers expecting StorageBad
+
+# Good: split read and write capabilities so contracts are always honored
+from abc import ABC, abstractmethod
+
+class Reader(ABC):
+    @abstractmethod
+    def read(self, key: str) -> str: ...
+
+class Writer(ABC):
+    @abstractmethod
+    def write(self, key: str, value: str) -> None: ...
+```
+
+### I — Interface Segregation Principle (ISP)
+- **Rule:** Clients should not be forced to depend on methods they don't use. Prefer small, role-specific interfaces over one "fat" interface.
+
+```python
+# Bad: fat interface forces every worker to implement unrelated methods
+class WorkerBad(ABC):
+    @abstractmethod
+    def charge_ev(self) -> None: ...
+    @abstractmethod
+    def park_vehicle(self) -> None: ...
+
+# Good: cohesive, focused interfaces
+class Parkable(ABC):
+    @abstractmethod
+    def park_vehicle(self) -> None: ...
+
+class EvChargeable(ABC):
+    @abstractmethod
+    def charge_ev(self) -> None: ...
+```
+
+### D — Dependency Inversion Principle (DIP)
+- **Rule:** High-level policies should depend on abstractions, not concrete low-level details.
+- **Senior Focus:** Crucial for unit testability and swapping infra (Postgres ↔ In-Memory, Stripe ↔ Mock, Redis ↔ Local cache). In FastAPI, `Depends()` is DIP in action.
+
+```python
+from abc import ABC, abstractmethod
+
+class MessageSender(ABC):
+    @abstractmethod
+    def send(self, recipient: str, msg: str) -> None:
+        pass
+
+class EmailSender(MessageSender):
+    def send(self, recipient: str, msg: str) -> None:
+        print(f"Email to {recipient}: {msg}")
+
+class NotificationService:
+    def __init__(self, sender: MessageSender):
+        self._sender = sender  # Depends on abstraction, injected via constructor
+
+    def notify(self, recipient: str, msg: str) -> None:
+        self._sender.send(recipient, msg)
+```
 
 ---
 
 ## 2. DRY, KISS, and YAGNI
 
-- **DRY (Don't Repeat Yourself):** Every piece of knowledge or logic must have a single, unambiguous representation within a system. Duplicated code leads to maintenance nightmares when bugs need patching across multiple places.
-- **KISS (Keep It Simple, Stupid):** Avoid unnecessary architectural over-engineering. Simple code is easier to read, test, and debug.
-- **YAGNI (You Aren't Gonna Need It):** Do not build features, abstractions, or flexibility layers before they are strictly needed. Premature abstraction adds unnecessary cognitive overhead.
-- **Senior Interview Focus:** Balance between writing extensible code (OCP) and over-engineering (YAGNI). Explain that senior engineers design for foreseeable change, not hypothetical futures.
+- **DRY (Don't Repeat Yourself):** Avoid duplicating *business knowledge/rules* in multiple places.
+  - **Senior nuance:** Two lines that look similar *by coincidence* are NOT a DRY violation — **wrong abstraction is costlier than small duplication**.
+- **KISS (Keep It Simple):** Choose the simplest design that satisfies current requirements and edge cases.
+- **YAGNI (You Aren't Gonna Need It):** Don't build speculative plugin frameworks, sharded caches, or microservices before requirements justify them.
+- **Interview sweet spot:** *"Design clean extension points where change is likely (e.g., `PricingStrategy`), and keep everything else direct and simple."*
 
 ---
 
-## 3. Architectural & Design Concepts
+## 3. Core Architectural Principles
 
 ### Law of Demeter (Principle of Least Knowledge)
-- **Explanation:** An object should assume as little as possible about the structure or properties of other types. Avoid method chaining like `obj.getA().getB().doSomething()`.
+Avoid deep train-wrecks like `order.get_customer().get_address().get_zip()`. Ask the owning object directly (`order.shipping_zip()`). Reduces ripple effects when internal structures change.
 
 ### Coupling and Cohesion
-- **Coupling:** The degree of direct knowledge or dependency between separate modules. Aim for **low coupling** so changes in one module do not ripple across others.
-- **Cohesion:** The degree to which elements inside a single module or class belong together. Aim for **high cohesion** (focused classes with a single clear purpose).
+- **Low Coupling:** Modules communicate through small, explicit contracts (e.g., IDs, DTOs, events) rather than reaching into each other's internals.
+- **High Cohesion:** Everything inside a class/module serves one focused purpose.
 
-### Separation of Concerns
-- **Explanation:** Dividing a program into distinct layers (e.g., Presentation layer, Business Logic layer, Data Access layer) so each tier focuses entirely on its own domain.
+### Separation of Concerns (Layered / Clean Architecture)
+```
+Presentation / API Layer   (FastAPI routers, Pydantic schemas, HTTP codes)
+        ↓
+Service / Domain Layer     (Business rules, state machines, invariants)
+        ↓
+Infrastructure / Adapter   (SQLAlchemy repos, Redis client, Stripe SDK)
+```
+Keep HTTP/framework concepts (`Request`, `HTTPException`) out of domain classes so your core logic is reusable from CLI, Celery workers, or tests.
 
-### Composing Object Principles
-- **Explanation:** Favor **object composition** (having instances of other classes inside an object) over **class inheritance** (subclassing). Inheritance introduces rigid, compile-time hierarchies, whereas composition allows dynamic behavior changes at runtime.
-- **Senior Interview Focus:** State clearly that inheritance creates tight coupling between parent and child classes, while composition promotes decoupled, pluggable architectures.
+### Composition over Inheritance
+Favor **holding collaborating objects** over subclassing to share behavior.
+- Inheritance locks behavior at class-definition time and creates tight parent-child coupling.
+- Composition lets you swap behavior at runtime (`ParkingLot` + `PricingStrategy` + `SpotAllocationStrategy`), mirror microservices boundaries, and mock dependencies trivially in tests.
+- *Rule of thumb:* Use inheritance for genuine, stable **`is-a`** taxonomies; use composition for **`has-a` / `uses-a`** capabilities.
+
+### Fail Fast & Explicit Invariants
+Validate inputs and state transitions at boundaries (`ValueError`, Pydantic models, DB `CHECK`/`UNIQUE`/`FK` constraints). Never silently swallow errors or leave objects in half-updated states.
