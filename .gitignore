@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+webapp/.venv/
+webapp/dist/
+webapp/data/*.db

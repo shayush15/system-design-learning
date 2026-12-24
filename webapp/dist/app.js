@@ -4,43 +4,6 @@ import htm from "https://esm.sh/htm@3.1.1";
 
 const html = htm.bind(React.createElement);
 
-const IS_STATIC = Boolean(window.__STATIC_MODE__);
-const LOCAL_STATE_KEY = "sd-hub-user-state-v1";
-
-function loadLocalUserState() {
-  try {
-    return JSON.parse(localStorage.getItem(LOCAL_STATE_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveLocalTopicState(slug, patch) {
-  const all = loadLocalUserState();
-  all[slug] = { ...(all[slug] || {}), ...patch, updated_at: new Date().toISOString() };
-  localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(all));
-  return all[slug];
-}
-
-function applyLocalStateToCurriculum(data) {
-  const local = loadLocalUserState();
-  let totalDone = 0;
-  const sections = data.sections.map((sec) => {
-    let secDone = 0;
-    const topics = sec.topics.map((t) => {
-      const st = local[t.slug];
-      const completed = st?.completed !== undefined ? Boolean(st.completed) : t.completed;
-      const confidence = st?.confidence || t.confidence;
-      const has_notes = st?.notes !== undefined ? Boolean(st.notes.trim()) : t.has_notes;
-      if (completed) secDone += 1;
-      return { ...t, completed, confidence, has_notes };
-    });
-    totalDone += secDone;
-    return { ...sec, completed: secDone, topics };
-  });
-  return { ...data, completed: totalDone, sections };
-}
-
 function escapeHtml(str = "") {
   return str
     .replace(/&/g, "&amp;")
@@ -98,7 +61,19 @@ function badgeLabel(badge) {
   return { text: "Plan", cls: "badge-outline" };
 }
 
-function MarkdownView({ content, theme }) {
+const HANDBOOK_LINK_MAP = {
+  "handbook/README.md": "course-introduction",
+  "handbook/chapter-01-oop.md": "15-must-know-oop-concepts",
+  "handbook/chapter-02-patterns.md": "15-must-know-design-patterns",
+  "handbook/chapter-03-principles.md": "srp",
+  "handbook/chapter-04-hld-fundamentals.md": "hld-fundamentals",
+  "chapter-01-oop.md": "15-must-know-oop-concepts",
+  "chapter-02-patterns.md": "15-must-know-design-patterns",
+  "chapter-03-principles.md": "srp",
+  "chapter-04-hld-fundamentals.md": "hld-fundamentals",
+};
+
+function MarkdownView({ content, theme, onNavigateLink }) {
   const containerRef = useRef(null);
   const renderedHtml = useMemo(() => renderMarkdownToHtml(content), [content]);
 
@@ -106,15 +81,39 @@ function MarkdownView({ content, theme }) {
     const el = containerRef.current;
     if (!el) return;
 
-    // Copy buttons
+    // Copy buttons + internal Markdown link interception
     const handleClick = (e) => {
       const btn = e.target.closest(".copy-btn");
-      if (!btn) return;
-      const text = decodeURIComponent(btn.dataset.copy || "");
-      navigator.clipboard.writeText(text).then(() => {
-        btn.textContent = "Copied!";
-        setTimeout(() => { btn.textContent = "Copy"; }, 1400);
-      });
+      if (btn) {
+        const text = decodeURIComponent(btn.dataset.copy || "");
+        navigator.clipboard.writeText(text).then(() => {
+          btn.textContent = "Copied!";
+          setTimeout(() => { btn.textContent = "Copy"; }, 1400);
+        });
+        return;
+      }
+
+      const link = e.target.closest("a[href]");
+      if (!link) return;
+      const href = (link.getAttribute("href") || "").trim();
+      if (!href) return;
+
+      if (/^(https?:|mailto:)/i.test(href)) {
+        e.preventDefault();
+        window.open(href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (href.startsWith("#")) {
+        e.preventDefault();
+        const targetId = href.slice(1).toLowerCase();
+        const targetEl = el.querySelector(`[id="${CSS.escape(targetId)}"]`);
+        if (targetEl) targetEl.scrollIntoView({ behavior: "smooth" });
+        return;
+      }
+      if (onNavigateLink) {
+        e.preventDefault();
+        onNavigateLink(href);
+      }
     };
     el.addEventListener("click", handleClick);
 
@@ -140,7 +139,7 @@ function MarkdownView({ content, theme }) {
     }
 
     return () => el.removeEventListener("click", handleClick);
-  }, [renderedHtml, theme]);
+  }, [renderedHtml, theme, onNavigateLink]);
 
   return html`<div
     ref=${containerRef}
@@ -149,15 +148,17 @@ function MarkdownView({ content, theme }) {
   />`;
 }
 
-function CodeBrowser({ files }) {
-  const [selectedName, setSelectedName] = useState(files[0]?.name || "");
+function CodeBrowser({ files, requestedFile }) {
+  const [selectedName, setSelectedName] = useState(requestedFile || files[0]?.name || "");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!files.some((f) => f.name === selectedName)) {
+    if (requestedFile && files.some((f) => f.name === requestedFile)) {
+      setSelectedName(requestedFile);
+    } else if (!files.some((f) => f.name === selectedName)) {
       setSelectedName(files[0]?.name || "");
     }
-  }, [files, selectedName]);
+  }, [files, selectedName, requestedFile]);
 
   const activeFile = files.find((f) => f.name === selectedName) || files[0];
   const highlighted = useMemo(() => {
@@ -223,12 +224,6 @@ function NotesEditor({ initialNotes, slug, theme, onSaved }) {
   const save = useCallback(async () => {
     setStatus("saving");
     try {
-      if (IS_STATIC) {
-        saveLocalTopicState(slug, { notes: text });
-        setStatus("saved");
-        onSaved(text);
-        return;
-      }
       const res = await fetch(`/api/topics/${slug}/notes`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -253,7 +248,7 @@ function NotesEditor({ initialNotes, slug, theme, onSaved }) {
     <div className="notes-editor-shell">
       <div className="notes-toolbar">
         <span>
-          Personal Markdown notes (${IS_STATIC ? "saved in browser localStorage" : "persisted in SQLite"}) · Press <code>Ctrl+S</code> to save
+          Personal Markdown notes (persisted in SQLite) · Press <code>Ctrl+S</code> to save
         </span>
         <div style=${{ display: "flex", alignItems: "center", gap: "10px" }}>
           <span className=${status === "saved" ? "save-status-saved" : "save-status-dirty"}>
@@ -527,6 +522,8 @@ function App() {
   });
   const [topic, setTopic] = useState(null);
   const [activeTab, setActiveTab] = useState("");
+  const [requestedCodeFile, setRequestedCodeFile] = useState("");
+  const pendingTabRef = useRef("");
   const [openSections, setOpenSections] = useState(() => new Set(["00", "02", "13", "18"]));
   const [filterMode, setFilterMode] = useState("all"); // all | ready | done | todo
   const [searchQuery, setSearchQuery] = useState("");
@@ -567,11 +564,10 @@ function App() {
   }, []);
 
   const loadCurriculum = useCallback(async () => {
-    const url = IS_STATIC ? "./api/curriculum.json" : "/api/curriculum";
-    const res = await fetch(url);
+    const res = await fetch("/api/curriculum");
     if (res.ok) {
       const data = await res.json();
-      setCurriculum(IS_STATIC ? applyLocalStateToCurriculum(data) : data);
+      setCurriculum(data);
     }
   }, []);
 
@@ -602,24 +598,15 @@ function App() {
     setLoadingTopic(true);
     window.location.hash = `#/${selectedSlug}`;
 
-    const topicUrl = IS_STATIC ? `./api/topics/${selectedSlug}.json` : `/api/topics/${selectedSlug}`;
-    fetch(topicUrl)
+    fetch(`/api/topics/${selectedSlug}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
       .then((data) => {
         if (cancelled) return;
-        if (IS_STATIC) {
-          const st = loadLocalUserState()[selectedSlug];
-          if (st) {
-            data = {
-              ...data,
-              completed: st.completed !== undefined ? Boolean(st.completed) : data.completed,
-              confidence: st.confidence || data.confidence,
-              notes: st.notes !== undefined ? st.notes : data.notes,
-            };
-          }
-        }
         setTopic(data);
         setActiveTab((prev) => {
+          const pending = pendingTabRef.current;
+          pendingTabRef.current = "";
+          if (pending && data.tabs.some((t) => t.id === pending)) return pending;
           if (data.tabs.some((t) => t.id === prev && prev !== "my_notes")) return prev;
           return data.tabs[0]?.id || "my_notes";
         });
@@ -642,8 +629,6 @@ function App() {
     return () => { cancelled = true; };
   }, [selectedSlug]);
 
-  const searchIndexRef = useRef(null);
-
   // Debounced search
   useEffect(() => {
     const q = searchQuery.trim();
@@ -652,29 +637,6 @@ function App() {
       return;
     }
     const timer = setTimeout(async () => {
-      if (IS_STATIC) {
-        if (!searchIndexRef.current) {
-          const res = await fetch("./api/search-index.json");
-          if (res.ok) searchIndexRef.current = await res.json();
-        }
-        const index = searchIndexRef.current || [];
-        const ql = q.toLowerCase();
-        const local = loadLocalUserState();
-        const matches = index
-          .map((item) => {
-            const notes = (local[item.slug]?.notes || "").toLowerCase();
-            let score = 0;
-            if (item.title.toLowerCase().includes(ql)) score = 3;
-            else if ((item.tags_text || "").includes(ql) || (item.subgroup || "").toLowerCase().includes(ql)) score = 2;
-            else if ((item.body_text || "").includes(ql) || notes.includes(ql)) score = 1;
-            return score > 0 ? { ...item, completed: Boolean(local[item.slug]?.completed), _score: score } : null;
-          })
-          .filter(Boolean)
-          .sort((a, b) => b._score - a._score || a.title.localeCompare(b.title))
-          .slice(0, 30);
-        setSearchResults(matches);
-        return;
-      }
       const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
       if (res.ok) {
         const data = await res.json();
@@ -693,20 +655,87 @@ function App() {
     });
   };
 
-  const selectTopic = (slug) => {
+  const selectTopic = (slug, tabId = "", codeFile = "") => {
+    pendingTabRef.current = tabId;
+    setRequestedCodeFile(codeFile);
     setSelectedSlug(slug);
     setSearchQuery("");
     setSearchResults([]);
   };
 
+  const problemDirToSlug = useMemo(() => {
+    const map = new Map();
+    for (const sec of curriculum?.sections || []) {
+      for (const t of sec.topics) {
+        if (t.problem_dir) map.set(t.problem_dir, t.slug);
+      }
+    }
+    return map;
+  }, [curriculum]);
+
+  const handleMarkdownLink = useCallback(
+    (rawHref) => {
+      const clean = rawHref.split("#")[0].replace(/^\.\//, "").replace(/\/+$/, "");
+      if (!clean) return;
+
+      if (HANDBOOK_LINK_MAP[clean]) {
+        selectTopic(HANDBOOK_LINK_MAP[clean]);
+        return;
+      }
+
+      // Relative links inside the currently open problem (hld.md, lld.md, README.md, src/enums.py)
+      if (topic?.problem_dir) {
+        if (clean === "README.md") {
+          setActiveTab("overview");
+          return;
+        }
+        if (clean === "hld.md") {
+          setActiveTab("hld");
+          return;
+        }
+        if (clean === "lld.md") {
+          setActiveTab("lld");
+          return;
+        }
+        if (clean.startsWith("src/")) {
+          const fname = clean.slice(4);
+          if (fname) setRequestedCodeFile(fname);
+          setActiveTab("code");
+          return;
+        }
+      }
+
+      // Repo-relative problem links (e.g. 11.vending-machine/README.md or 11.vending-machine/hld.md)
+      const parts = clean.split("/");
+      const dirSlug = problemDirToSlug.get(parts[0]);
+      if (dirSlug) {
+        const sub = parts.slice(1).join("/");
+        let tab = "overview";
+        let codeFile = "";
+        if (sub === "hld.md") tab = "hld";
+        else if (sub === "lld.md") tab = "lld";
+        else if (sub.startsWith("src/")) {
+          tab = "code";
+          codeFile = sub.slice(4);
+        }
+        if (dirSlug === selectedSlug) {
+          if (codeFile) setRequestedCodeFile(codeFile);
+          setActiveTab(tab);
+        } else {
+          selectTopic(dirSlug, tab, codeFile);
+        }
+        return;
+      }
+
+      if (clean === "README.md") {
+        selectTopic("course-introduction");
+      }
+    },
+    [topic, problemDirToSlug, selectedSlug]
+  );
+
   const updateProgress = async (completed, confidence) => {
     if (!topic) return;
-    if (IS_STATIC) {
-      saveLocalTopicState(topic.slug, { completed, confidence });
-      setTopic((prev) => ({ ...prev, completed, confidence }));
-      loadCurriculum();
-      return;
-    }
     const res = await fetch(`/api/topics/${topic.slug}/progress`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -982,9 +1011,9 @@ function App() {
                   </div>
 
                   ${currentTabObj?.type === "markdown"
-                    ? html`<${MarkdownView} content=${currentTabObj.content} theme=${theme} />`
+                    ? html`<${MarkdownView} content=${currentTabObj.content} theme=${theme} onNavigateLink=${handleMarkdownLink} />`
                     : currentTabObj?.type === "code"
-                    ? html`<${CodeBrowser} files=${topic.code_files} />`
+                    ? html`<${CodeBrowser} files=${topic.code_files} requestedFile=${requestedCodeFile} />`
                     : currentTabObj?.type === "editor"
                     ? html`
                         <${NotesEditor}

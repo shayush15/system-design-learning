@@ -159,6 +159,7 @@ def get_curriculum():
                 "subgroup": topic.subgroup,
                 "is_new": topic.is_new,
                 "badge": _topic_content_badge(topic),
+                "problem_dir": topic.problem_dir,
                 "completed": st.get("completed", False),
                 "confidence": st.get("confidence", "review"),
                 "has_notes": st.get("has_notes", False),
