@@ -6,6 +6,37 @@ const html = htm.bind(React.createElement);
 
 const IS_STATIC = Boolean(window.__STATIC_MODE__);
 const LOCAL_STATE_KEY = "sd-hub-user-state-v1";
+const SUPABASE_CFG_KEY = "sd-hub-supabase-cfg";
+
+let _supabaseClient = null;
+let _supabaseCacheKey = "";
+
+function getSupabaseConfig() {
+  const fromFile = window.__SUPABASE_CONFIG__ || {};
+  if (fromFile.url && fromFile.anonKey) {
+    return { url: fromFile.url.trim(), anonKey: fromFile.anonKey.trim() };
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(SUPABASE_CFG_KEY) || "{}");
+    if (saved.url && saved.anonKey) {
+      return { url: saved.url.trim(), anonKey: saved.anonKey.trim() };
+    }
+  } catch {
+    // ignore invalid localStorage
+  }
+  return { url: "", anonKey: "" };
+}
+
+async function getSupabaseClient() {
+  const cfg = getSupabaseConfig();
+  if (!cfg.url || !cfg.anonKey) return null;
+  const key = `${cfg.url}|${cfg.anonKey}`;
+  if (_supabaseClient && _supabaseCacheKey === key) return _supabaseClient;
+  const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+  _supabaseClient = createClient(cfg.url, cfg.anonKey);
+  _supabaseCacheKey = key;
+  return _supabaseClient;
+}
 
 function loadLocalUserState() {
   try {
@@ -22,13 +53,12 @@ function saveLocalTopicState(slug, patch) {
   return all[slug];
 }
 
-function applyLocalStateToCurriculum(data) {
-  const local = loadLocalUserState();
+function applyStateMapToCurriculum(data, stateMap) {
   let totalDone = 0;
   const sections = data.sections.map((sec) => {
     let secDone = 0;
     const topics = sec.topics.map((t) => {
-      const st = local[t.slug];
+      const st = stateMap[t.slug];
       const completed = st?.completed !== undefined ? Boolean(st.completed) : t.completed;
       const confidence = st?.confidence || t.confidence;
       const has_notes = st?.notes !== undefined ? Boolean(st.notes.trim()) : t.has_notes;
@@ -249,7 +279,7 @@ function CodeBrowser({ files, requestedFile }) {
   `;
 }
 
-function NotesEditor({ initialNotes, slug, theme, onSaved }) {
+function NotesEditor({ initialNotes, slug, theme, isCloud, onSaveNotes }) {
   const [text, setText] = useState(initialNotes || "");
   const [status, setStatus] = useState("saved"); // saved | dirty | saving | error
 
@@ -261,24 +291,12 @@ function NotesEditor({ initialNotes, slug, theme, onSaved }) {
   const save = useCallback(async () => {
     setStatus("saving");
     try {
-      if (IS_STATIC) {
-        saveLocalTopicState(slug, { notes: text });
-        setStatus("saved");
-        onSaved(text);
-        return;
-      }
-      const res = await fetch(`/api/topics/${slug}/notes`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: text }),
-      });
-      if (!res.ok) throw new Error("Save failed");
+      await onSaveNotes(text);
       setStatus("saved");
-      onSaved(text);
     } catch {
       setStatus("error");
     }
-  }, [slug, text, onSaved]);
+  }, [text, onSaveNotes]);
 
   const handleKeyDown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") {
@@ -291,7 +309,7 @@ function NotesEditor({ initialNotes, slug, theme, onSaved }) {
     <div className="notes-editor-shell">
       <div className="notes-toolbar">
         <span>
-          Personal Markdown notes (${IS_STATIC ? "saved in browser localStorage" : "persisted in SQLite"}) · Press <code>Ctrl+S</code> to save
+          Personal Markdown notes (${isCloud ? "synced to Supabase Postgres" : IS_STATIC ? "saved in browser localStorage" : "persisted in SQLite"}) · Press <code>Ctrl+S</code> to save
         </span>
         <div style=${{ display: "flex", alignItems: "center", gap: "10px" }}>
           <span className=${status === "saved" ? "save-status-saved" : "save-status-dirty"}>
@@ -393,7 +411,7 @@ function LandingPage({ curriculum, onSelectTopic }) {
   return html`
     <div className="content-container landing-page">
       <section className="hero-card">
-        <div className="hero-eyebrow">Senior Full-Stack Prep · Python + React (7+ YOE)</div>
+        <div className="hero-eyebrow">Senior Full-Stack Prep · Python + React</div>
         <h1 className="hero-title">System Design & LLD Study Hub</h1>
         <p className="hero-sub">
           43 production-grade HLD + LLD + runnable Python modules, senior design-pattern tradeoffs,
@@ -433,7 +451,7 @@ function LandingPage({ curriculum, onSelectTopic }) {
       <section>
         <div className="section-heading-row">
           <h2 className="section-heading">45-Minute Interview Pacing</h2>
-          <span className="section-caption">What interviewers grade at 7+ YOE</span>
+          <span className="section-caption">What interviewers grade at senior level</span>
         </div>
         <div className="pacing-strip">
           <div className="pacing-step">
@@ -557,6 +575,64 @@ function LandingPage({ curriculum, onSelectTopic }) {
   `;
 }
 
+function AuthSetupModal({ onClose, onSaved }) {
+  const current = getSupabaseConfig();
+  const [url, setUrl] = useState(current.url);
+  const [anonKey, setAnonKey] = useState(current.anonKey);
+  const [err, setErr] = useState("");
+
+  const handleSave = (e) => {
+    e.preventDefault();
+    if (!url.trim().startsWith("https://") || !anonKey.trim()) {
+      setErr("Enter a valid https:// Supabase Project URL and Anon Key.");
+      return;
+    }
+    localStorage.setItem(SUPABASE_CFG_KEY, JSON.stringify({ url: url.trim(), anonKey: anonKey.trim() }));
+    onSaved();
+  };
+
+  return html`
+    <div className="modal-backdrop" onClick=${onClose}>
+      <div className="modal-card" onClick=${(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>Connect Google SSO + Free Cloud DB (Supabase)</h3>
+          <button className="icon-btn" onClick=${onClose}>✕</button>
+        </div>
+        <p className="modal-sub">
+          Create a free project on <strong>supabase.com</strong>, enable <strong>Google</strong> under
+          Authentication → Providers, and run <code>webapp/supabase-setup.sql</code> in the SQL Editor.
+          Then paste your Project URL and Anon Key below (or commit them in <code>auth-config.js</code>).
+        </p>
+        <form onSubmit=${handleSave} className="modal-form">
+          <label>
+            <span>Supabase Project URL</span>
+            <input
+              className="search-input"
+              placeholder="https://xyzcompany.supabase.co"
+              value=${url}
+              onInput=${(e) => setUrl(e.target.value)}
+            />
+          </label>
+          <label>
+            <span>Supabase Anon Public Key</span>
+            <input
+              className="search-input"
+              placeholder="eyJhbGciOi..."
+              value=${anonKey}
+              onInput=${(e) => setAnonKey(e.target.value)}
+            />
+          </label>
+          ${err ? html`<div className="modal-error">${err}</div>` : null}
+          <div className="modal-actions">
+            <button type="button" className="action-btn" onClick=${onClose}>Cancel</button>
+            <button type="submit" className="primary-btn">Save &amp; Connect Google SSO</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
 function App() {
   const [curriculum, setCurriculum] = useState(null);
   const [selectedSlug, setSelectedSlug] = useState(() => {
@@ -568,12 +644,16 @@ function App() {
   const [requestedCodeFile, setRequestedCodeFile] = useState("");
   const pendingTabRef = useRef("");
   const [openSections, setOpenSections] = useState(() => new Set(["00", "02", "13", "18"]));
-  const [filterMode, setFilterMode] = useState("all"); // all | ready | done | todo
+  const [filterMode, setFilterMode] = useState("all"); // all | todo | done
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [theme, setTheme] = useState(() => localStorage.getItem("sd-theme") || "dark");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loadingTopic, setLoadingTopic] = useState(false);
+  const [authUser, setAuthUser] = useState(null);
+  const [cloudStateMap, setCloudStateMap] = useState({});
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
 
   const searchInputRef = useRef(null);
   const scrollRef = useRef(null);
@@ -606,14 +686,114 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const syncCloudForUser = useCallback(async (user) => {
+    if (!user) {
+      setCloudStateMap({});
+      return {};
+    }
+    const sb = await getSupabaseClient();
+    if (!sb) return {};
+    const { data: rows, error } = await sb
+      .from("topic_progress")
+      .select("slug, completed, confidence, notes, updated_at")
+      .eq("user_id", user.id);
+    if (error) return {};
+
+    const map = {};
+    for (const r of rows || []) {
+      map[r.slug] = {
+        completed: Boolean(r.completed),
+        confidence: r.confidence || "review",
+        notes: r.notes || "",
+        updated_at: r.updated_at,
+      };
+    }
+
+    // One-time merge: if user had localStorage progress before signing in, push missing slugs to cloud
+    const local = loadLocalUserState();
+    const toUpload = [];
+    for (const [slug, st] of Object.entries(local)) {
+      if (!map[slug] && (st.completed || (st.notes && st.notes.trim()))) {
+        const row = {
+          user_id: user.id,
+          slug,
+          completed: Boolean(st.completed),
+          confidence: st.confidence || "review",
+          notes: st.notes || "",
+          updated_at: st.updated_at || new Date().toISOString(),
+        };
+        toUpload.push(row);
+        map[slug] = { completed: row.completed, confidence: row.confidence, notes: row.notes, updated_at: row.updated_at };
+      }
+    }
+    if (toUpload.length > 0) {
+      await sb.from("topic_progress").upsert(toUpload, { onConflict: "user_id,slug" });
+    }
+    setCloudStateMap(map);
+    return map;
+  }, []);
+
+  const initAuth = useCallback(async () => {
+    const sb = await getSupabaseClient();
+    if (!sb) {
+      setAuthReady(true);
+      return null;
+    }
+    const { data } = await sb.auth.getSession();
+    const user = data?.session?.user || null;
+    setAuthUser(user);
+    if (user) await syncCloudForUser(user);
+    setAuthReady(true);
+    return sb;
+  }, [syncCloudForUser]);
+
+  useEffect(() => {
+    let subscription = null;
+    initAuth().then((sb) => {
+      if (!sb) return;
+      const res = sb.auth.onAuthStateChange(async (_event, session) => {
+        const user = session?.user || null;
+        setAuthUser(user);
+        await syncCloudForUser(user);
+      });
+      subscription = res?.data?.subscription || null;
+    });
+    return () => subscription?.unsubscribe();
+  }, [initAuth, syncCloudForUser]);
+
+  const signInWithGoogle = async () => {
+    const sb = await getSupabaseClient();
+    if (!sb) {
+      setShowAuthModal(true);
+      return;
+    }
+    await sb.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin + window.location.pathname },
+    });
+  };
+
+  const signOut = async () => {
+    const sb = await getSupabaseClient();
+    if (sb) await sb.auth.signOut();
+    setAuthUser(null);
+    setCloudStateMap({});
+  };
+
   const loadCurriculum = useCallback(async () => {
     const url = IS_STATIC ? "./api/curriculum.json" : "/api/curriculum";
     const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
-      setCurriculum(IS_STATIC ? applyLocalStateToCurriculum(data) : data);
+      if (authUser) {
+        setCurriculum(applyStateMapToCurriculum(data, cloudStateMap));
+      } else if (IS_STATIC) {
+        setCurriculum(applyStateMapToCurriculum(data, loadLocalUserState()));
+      } else {
+        setCurriculum(data);
+      }
     }
-  }, []);
+  }, [authUser, cloudStateMap]);
 
   useEffect(() => { loadCurriculum(); }, [loadCurriculum]);
 
@@ -647,7 +827,15 @@ function App() {
       .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
       .then((data) => {
         if (cancelled) return;
-        if (IS_STATIC) {
+        if (authUser && cloudStateMap[selectedSlug]) {
+          const st = cloudStateMap[selectedSlug];
+          data = {
+            ...data,
+            completed: st.completed,
+            confidence: st.confidence,
+            notes: st.notes,
+          };
+        } else if (IS_STATIC) {
           const st = loadLocalUserState()[selectedSlug];
           if (st) {
             data = {
@@ -815,23 +1003,59 @@ function App() {
     [topic, problemDirToSlug, selectedSlug]
   );
 
-  const updateProgress = async (completed, confidence) => {
-    if (!topic) return;
+  const saveTopicState = async (slug, patch) => {
+    if (authUser) {
+      const sb = await getSupabaseClient();
+      if (sb) {
+        const existing = cloudStateMap[slug] || { completed: false, confidence: "review", notes: "" };
+        const merged = {
+          user_id: authUser.id,
+          slug,
+          completed: patch.completed !== undefined ? Boolean(patch.completed) : Boolean(existing.completed),
+          confidence: patch.confidence || existing.confidence || "review",
+          notes: patch.notes !== undefined ? patch.notes : (existing.notes || ""),
+          updated_at: new Date().toISOString(),
+        };
+        const { error } = await sb.from("topic_progress").upsert(merged, { onConflict: "user_id,slug" });
+        if (error) throw error;
+        setCloudStateMap((prev) => ({
+          ...prev,
+          [slug]: { completed: merged.completed, confidence: merged.confidence, notes: merged.notes, updated_at: merged.updated_at },
+        }));
+        saveLocalTopicState(slug, { completed: merged.completed, confidence: merged.confidence, notes: merged.notes });
+        return;
+      }
+    }
     if (IS_STATIC) {
-      saveLocalTopicState(topic.slug, { completed, confidence });
-      setTopic((prev) => ({ ...prev, completed, confidence }));
-      loadCurriculum();
+      saveLocalTopicState(slug, patch);
       return;
     }
-    const res = await fetch(`/api/topics/${topic.slug}/progress`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ completed, confidence }),
-    });
-    if (res.ok) {
-      setTopic((prev) => ({ ...prev, completed, confidence }));
-      loadCurriculum();
+    if (patch.completed !== undefined || patch.confidence !== undefined) {
+      const res = await fetch(`/api/topics/${slug}/progress`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          completed: patch.completed !== undefined ? patch.completed : Boolean(topic?.completed),
+          confidence: patch.confidence || topic?.confidence || "review",
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to save progress");
     }
+    if (patch.notes !== undefined) {
+      const res = await fetch(`/api/topics/${slug}/notes`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes: patch.notes }),
+      });
+      if (!res.ok) throw new Error("Failed to save notes");
+    }
+  };
+
+  const updateProgress = async (completed, confidence) => {
+    if (!topic) return;
+    await saveTopicState(topic.slug, { completed, confidence });
+    setTopic((prev) => ({ ...prev, completed, confidence }));
+    loadCurriculum();
   };
 
   const pct = curriculum && curriculum.total > 0
@@ -843,7 +1067,6 @@ function App() {
     return curriculum.sections
       .map((sec) => {
         const filtered = sec.topics.filter((t) => {
-          if (filterMode === "ready") return t.badge === "full" || t.badge === "handbook";
           if (filterMode === "done") return t.completed;
           if (filterMode === "todo") return !t.completed;
           return true;
@@ -956,14 +1179,14 @@ function App() {
           </div>
 
           <div className="filter-pills">
-            ${["all", "ready", "todo", "done"].map(
+            ${["all", "todo", "done"].map(
               (mode) => html`
                 <button
                   key=${mode}
                   className=${`filter-pill ${filterMode === mode ? "active" : ""}`}
                   onClick=${() => setFilterMode(mode)}
                 >
-                  ${mode === "all" ? "All" : mode === "ready" ? "Ready" : mode === "todo" ? "Todo" : "Done"}
+                  ${mode === "all" ? "All" : mode === "todo" ? "Todo" : "Done"}
                 </button>
               `
             )}
@@ -1023,9 +1246,9 @@ function App() {
               : html`<div className="breadcrumbs"><strong>Home Dashboard</strong><span>·</span><span>43 Full HLD + LLD + Python Modules</span></div>`}
           </div>
 
-          ${topic
-            ? html`
-                <div className="topbar-actions">
+          <div className="topbar-actions">
+            ${topic
+              ? html`
                   <select
                     className="confidence-select"
                     value=${topic.confidence}
@@ -1055,9 +1278,26 @@ function App() {
                         </a>
                       `
                     : null}
-                </div>
-              `
-            : null}
+                `
+              : null}
+            ${authReady
+              ? authUser
+                ? html`
+                    <div className="user-pill" title=${authUser.email || "Signed in"}>
+                      ${authUser.user_metadata?.avatar_url
+                        ? html`<img className="user-avatar" src=${authUser.user_metadata.avatar_url} alt="" />`
+                        : html`<span className="user-avatar-fallback">${(authUser.email || "U")[0].toUpperCase()}</span>`}
+                      <span className="user-email">${authUser.user_metadata?.full_name || authUser.email}</span>
+                      <button className="icon-btn" onClick=${signOut} title="Sign out">Sign out</button>
+                    </div>
+                  `
+                : html`
+                    <button className="action-btn google-btn" onClick=${signInWithGoogle}>
+                      Sign in with Google
+                    </button>
+                  `
+              : null}
+          </div>
         </header>
 
         <div className="content-scroll" ref=${scrollRef}>
@@ -1107,7 +1347,9 @@ function App() {
                           initialNotes=${topic.notes}
                           slug=${topic.slug}
                           theme=${theme}
-                          onSaved=${(newNotes) => {
+                          isCloud=${Boolean(authUser)}
+                          onSaveNotes=${async (newNotes) => {
+                            await saveTopicState(topic.slug, { notes: newNotes });
                             setTopic((prev) => ({ ...prev, notes: newNotes }));
                             loadCurriculum();
                           }}
@@ -1138,6 +1380,18 @@ function App() {
             : html`<${LandingPage} curriculum=${curriculum} onSelectTopic=${selectTopic} />`}
         </div>
       </main>
+      ${showAuthModal
+        ? html`
+            <${AuthSetupModal}
+              onClose=${() => setShowAuthModal(false)}
+              onSaved=${async () => {
+                setShowAuthModal(false);
+                const sb = await initAuth();
+                if (sb) signInWithGoogle();
+              }}
+            />
+          `
+        : null}
     </div>
   `;
 }

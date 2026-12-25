@@ -1,6 +1,6 @@
 # System Design Learning Repository
 
-Senior-level **High-Level Design (HLD)**, **Low-Level Design (LLD)**, revision handbook, interactive **FastAPI + React Study Hub** (`webapp/`), and **43 complete, runnable, unit-tested Python 3.10+ modules** tailored for a **7+ YOE Full-Stack Engineer (Python + React)**.
+Senior-level **High-Level Design (HLD)**, **Low-Level Design (LLD)**, revision handbook, interactive **FastAPI + React Study Hub** (`webapp/`), and **43 complete, runnable, unit-tested Python 3.10+ modules** tailored for **Senior Full-Stack Engineers (Python + React)**.
 
 ---
 

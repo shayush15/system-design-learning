@@ -1,6 +1,6 @@
 # Chapter 4: HLD Fundamentals & Building Blocks
 
-A rapid revision sheet for the **Senior Full-Stack (Python + React, 7+ YOE)** High-Level Design round.
+A rapid revision sheet for the **Senior Full-Stack (Python + React)** High-Level Design round.
 
 ---
 
@@ -136,7 +136,7 @@ At scale, keep WebSocket gateways **stateless** — track `user_id/room_id → g
 
 ## 9. Full-Stack / React Frontend HLD Checklist
 
-Since you bring **7 years of Python + React**, briefly weaving in frontend architecture immediately distinguishes you:
+With a **Python + React** full-stack background, briefly weaving in frontend architecture immediately distinguishes you:
 - **API Design:** Cursor-based pagination (stable under inserts, O(1) seek) over offset pagination; `ETag` / `If-Match` for optimistic concurrency.
 - **Client Caching & State:** Separate **server state** (TanStack Query / SWR: caching, deduping, background refetch, `stale-while-revalidate`) from **UI state** (local state / Zustand).
 - **Optimistic UI:** Immediately reflect drag-and-drop / status changes locally; roll back cleanly on `409 Conflict` or `5xx` and toast/re-sync.

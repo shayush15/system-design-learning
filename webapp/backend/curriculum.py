@@ -89,7 +89,7 @@ SECTIONS: list[dict] = [
 TOPICS: list[TopicDef] = [
     # 00. Welcome
     _t("course-introduction", "Course Introduction", "00", "00. Welcome", kind="guide", handbook_file="README.md", summary="Repository overview, study workflow, and full-stack interview focus."),
-    _t("course-roadmap", "LLD Roadmap", "00", "00. Welcome", kind="guide", summary="Recommended study order for a 7+ YOE Python + React developer."),
+    _t("course-roadmap", "LLD Roadmap", "00", "00. Welcome", kind="guide", summary="Recommended study order for a Senior Python + React developer."),
     _t("join-community", "Join the Community", "00", "00. Welcome", kind="guide", summary="Study links, mock interview tips, and progress checklist."),
 
     # 01. LLD Introduction

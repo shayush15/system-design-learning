@@ -1,6 +1,6 @@
 # System Design & LLD Revision Handbook
 
-Concise, high-signal revision notes tailored for **Senior Full-Stack Engineer (Python + React, 7+ YOE)** interviews.
+Concise, high-signal revision notes tailored for **Senior Full-Stack Engineer (Python + React)** interviews.
 
 ## Table of Contents
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from curriculum import TopicDef
 
 CUSTOM_NOTES: dict[str, str] = {
-    "course-roadmap": """# LLD & HLD Study Roadmap (7+ YOE Python + React)
+    "course-roadmap": """# LLD & HLD Study Roadmap (Senior Python + React)
 
 Focus on **high-leverage engineering judgment** rather than memorizing 100 boilerplate diagrams.
 
@@ -52,7 +52,7 @@ Stop reading passive UML diagrams. Use this **4-step deliberate loop** for every
 | **Code Review / Refactoring** | 45 min | Spotting tight coupling, God classes, races, missing tests |
 | **Full-Stack Design (Python + React)** | 45–60 min | API contracts, DB schema, concurrency, caching, optimistic UI, error UX |
 
-> **Tip for 7+ YOE:** Always ask up front whether they prefer **diagram-first discussion** or **working runnable Python code**.
+> **Senior Interview Tip:** Always ask up front whether they prefer **diagram-first discussion** or **working runnable Python code**.
 """,
     "realization": """# Realization (Interface Implementation)
 
