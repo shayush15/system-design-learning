@@ -12,6 +12,9 @@ create table if not exists public.topic_progress (
 
 alter table public.topic_progress enable row level security;
 
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.topic_progress to authenticated;
+
 create policy "Users can read own progress"
   on public.topic_progress for select
   using (auth.uid() = user_id);

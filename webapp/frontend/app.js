@@ -1272,19 +1272,6 @@ function App() {
                   >
                     ${topic.completed ? "✓ Completed" : "Mark Complete"}
                   </button>
-                  ${topic.reference_url
-                    ? html`
-                        <a
-                          className="action-btn"
-                          href=${topic.reference_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Open AlgoMaster reference in new tab"
-                        >
-                          Ref ↗
-                        </a>
-                      `
-                    : null}
                 `
               : null}
             ${authReady
