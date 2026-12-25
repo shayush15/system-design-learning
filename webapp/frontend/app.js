@@ -633,12 +633,17 @@ function AuthSetupModal({ onClose, onSaved }) {
   `;
 }
 
+function parseTopicSlugFromHash(rawHash = window.location.hash) {
+  const cleaned = rawHash.replace(/^#\/?/, "");
+  if (!cleaned || /^(access_token|refresh_token|error|type)=/i.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
+
 function App() {
   const [curriculum, setCurriculum] = useState(null);
-  const [selectedSlug, setSelectedSlug] = useState(() => {
-    const hash = window.location.hash.replace(/^#\/?/, "");
-    return hash || "";
-  });
+  const [selectedSlug, setSelectedSlug] = useState(() => parseTopicSlugFromHash());
   const [topic, setTopic] = useState(null);
   const [activeTab, setActiveTab] = useState("");
   const [requestedCodeFile, setRequestedCodeFile] = useState("");
@@ -800,8 +805,7 @@ function App() {
   // Sync browser back/forward hash navigation
   useEffect(() => {
     const onHashChange = () => {
-      const hash = window.location.hash.replace(/^#\/?/, "");
-      setSelectedSlug(hash || "");
+      setSelectedSlug(parseTopicSlugFromHash());
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -812,7 +816,10 @@ function App() {
     if (!selectedSlug) {
       setTopic(null);
       setLoadingTopic(false);
-      if (window.location.hash) window.location.hash = "";
+      // Do not wipe Supabase OAuth #access_token=... before getSession() parses it
+      if (window.location.hash && !/^#?(access_token|refresh_token|error)=/i.test(window.location.hash)) {
+        window.location.hash = "";
+      }
       if (scrollRef.current) scrollRef.current.scrollTop = 0;
       setSidebarOpen(false);
       return;
