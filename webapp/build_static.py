@@ -94,11 +94,14 @@ def build() -> None:
 
     shutil.copy2(FRONTEND_DIR / "app.js", DIST_DIR / "app.js")
     shutil.copy2(FRONTEND_DIR / "styles.css", DIST_DIR / "styles.css")
+    if (FRONTEND_DIR / "favicon.svg").is_file():
+        shutil.copy2(FRONTEND_DIR / "favicon.svg", DIST_DIR / "favicon.svg")
     if (FRONTEND_DIR / "auth-config.js").is_file():
         shutil.copy2(FRONTEND_DIR / "auth-config.js", DIST_DIR / "auth-config.js")
 
     index_html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
     index_html = index_html.replace('href="/static/styles.css"', 'href="./styles.css"')
+    index_html = index_html.replace('href="/static/favicon.svg"', 'href="./favicon.svg"')
     index_html = index_html.replace('src="/static/auth-config.js"', 'src="./auth-config.js"')
     index_html = index_html.replace('src="/static/app.js"', 'src="./app.js"')
     index_html = index_html.replace(

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <!-- Open book pages -->
+  <path d="M14 20c6 0 13 2 18 6v22c-5-3-12-5-18-5V20z" fill="#ffffff" fill-opacity="0.95"/>
+  <path d="M50 20c-6 0-13 2-18 6v22c5-3 12-5 18-5V20z" fill="#e0e7ff" fill-opacity="0.95"/>
+  <!-- Spine & lines -->
+  <line x1="32" y1="26" x2="32" y2="48" stroke="#4f46e5" stroke-width="2.2" stroke-linecap="round"/>
+  <line x1="19" y1="28" x2="27" y2="30" stroke="#6366f1" stroke-width="2" stroke-linecap="round"/>
+  <line x1="19" y1="34" x2="27" y2="36" stroke="#6366f1" stroke-width="2" stroke-linecap="round"/>
+  <line x1="37" y1="30" x2="45" y2="28" stroke="#6366f1" stroke-width="2" stroke-linecap="round"/>
+  <line x1="37" y1="36" x2="45" y2="34" stroke="#6366f1" stroke-width="2" stroke-linecap="round"/>
+</svg>
